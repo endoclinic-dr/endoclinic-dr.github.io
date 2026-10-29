@@ -126,6 +126,7 @@ footer{color:var(--muted);font-size:11px;text-align:center;padding:8px 16px 20px
 <div class="ctrl-bar">
   <img src="logo.png" alt="Endoclinic" style="height:44px;display:block">
   <label class="pick">Mês de referência<select id="selMes"></select></label>
+  <label class="pick">Comparar com<select id="selComp"><option value="">— sem comparação —</option></select></label>
   <button class="btn" id="btnAtualizar">↻ Atualizar</button>
 </div>
 <nav id="nav"></nav>
@@ -207,6 +208,19 @@ for(let y=now.getFullYear(); y>=2025; y--) {
 const defDate = now.getDate()<=2 ? new Date(now.getFullYear(),now.getMonth()-1,1) : now;
 sel.value = `${defDate.getFullYear()}-${String(defDate.getMonth()+1).padStart(2,"0")}`;
 
+// Popula selComp com os mesmos meses
+const selComp = document.getElementById("selComp");
+for(let y=now.getFullYear(); y>=2025; y--) {
+  const maxM = y===now.getFullYear() ? now.getMonth() : 11;
+  for(let m=maxM; m>=0; m--) {
+    const o = document.createElement("option");
+    o.value = `${y}-${String(m+1).padStart(2,"0")}`;
+    o.text  = `${MESES[m]} ${y}`;
+    selComp.appendChild(o);
+  }
+}
+selComp.value = "";
+
 function tituloRef() {
   if(anoMesSel.startsWith("todos-")) return `Ano ${anoMesSel.split("-")[1]} (acumulado)`;
   const [a,m]=anoMesSel.split("-").map(Number);
@@ -234,8 +248,10 @@ function updateNav(){ navEl.querySelectorAll("button").forEach(b=>b.classList.to
 // ─── ESTADO ───────────────────────────────────────────────────────────────────
 let DATA_API     = [];
 let DATA_API_ANT = [];
+let DATA_COMP    = [];
 let DATA_SHEETS  = null;
 let anoMesSel   = sel.value;
+let anoMesComp  = "";
 let carregando  = false;
 
 // ─── FETCH ────────────────────────────────────────────────────────────────────
@@ -297,22 +313,26 @@ function normalizar(r) {
 // ─── LOAD ─────────────────────────────────────────────────────────────────────
 async function load(force=false) {
   if(carregando) return;
-  const ym = sel.value;
-  if(!force && ym===anoMesSel && DATA_API.length>0){ renderPage(); return; }
+  const ym  = sel.value;
+  const ymc = selComp.value;
+  if(!force && ym===anoMesSel && ymc===anoMesComp && DATA_API.length>0){ renderPage(); return; }
   carregando=true;
-  anoMesSel=ym;
+  anoMesSel  = ym;
+  anoMesComp = ymc;
   const ymAnt=prevYearKey(ym);
   document.getElementById("msg").innerHTML='<span class="spin"></span>Carregando dados da API…';
   document.getElementById("msg").style.display="";
   document.getElementById("page").style.display="none";
   try {
-    const [apiRows, apiRowsAnt, wb] = await Promise.all([
+    const [apiRows, apiRowsAnt, wb, compRows] = await Promise.all([
       fetchMes(ym),
       fetchMes(ymAnt).catch(()=>[]),
-      DATA_SHEETS?null:fetchSheets()
+      DATA_SHEETS?null:fetchSheets(),
+      ymc ? fetchMes(ymc).catch(()=>[]) : Promise.resolve([])
     ]);
     DATA_API     = filtrar(apiRows).map(normalizar);
     DATA_API_ANT = filtrar(apiRowsAnt).map(normalizar);
+    DATA_COMP    = ymc ? filtrar(compRows).map(normalizar) : [];
     if(wb) DATA_SHEETS = wb;
     document.getElementById("msg").style.display="none";
     document.getElementById("page").style.display="";
@@ -431,14 +451,35 @@ function renderProducao() {
   </p>
 
   <!-- KPIs -->
-  <div class="grid g4" style="margin-bottom:12px">
+  <div class="grid g5" style="margin-bottom:8px">
     ${kpiCard("Total de Atendimentos",fmt(total),"todos os status")}
     ${kpiCard("Finalizados",fmt(finais.length),pct(total>0?finais.length/total:0)+" do total"+(varFin!==null?` | vs ${anoAnt}: ${fmt(finaisAnt.length)} (${pctSigned(varFin)})`:""),"green-top")}
-    ${kpiCard("% Comparecimento",pct(comparec),"finalizados ÷ (finalizados + faltaram)",
-      comparec>=.85?"green-top":comparec>=.7?"amber-top":"red-top")}
-    ${kpiCard("% Cancelamento",pct(pCancel),"cancelamentos no período",
+    ${kpiCard("Faltou",fmt(faltou),pct(total>0?faltou/total:0)+" do total","red-top")}
+    ${kpiCard("Cancelamentos",fmt(cancel),pct(pCancel)+" do total",
       pCancel<=.1?"green-top":pCancel<=.2?"amber-top":"red-top")}
+    ${kpiCard("Taxa de Comparecimento",pct(comparec),"finalizados ÷ (finalizados + faltaram)",
+      comparec>=.85?"green-top":comparec>=.7?"amber-top":"red-top")}
   </div>
+
+  ${(()=>{
+    if(!DATA_COMP.length) return "";
+    const fC=DATA_COMP.filter(r=>r.status==="Finalizado");
+    const faC=DATA_COMP.filter(r=>r.status==="Faltou").length;
+    const caC=DATA_COMP.filter(r=>r.status==="Cancelado").length;
+    const tC=DATA_COMP.length;
+    const cmpC=(fC.length+faC)>0?fC.length/(fC.length+faC):0;
+    const pcC=tC>0?caC/tC:0;
+    const [acA,acM]=anoMesComp.split("-");
+    const titC=MESES[parseInt(acM)-1]+" "+acA;
+    return `<p class="nota" style="margin-bottom:4px;color:var(--teal);font-weight:700">Comparativo: ${titC}</p>
+    <div class="grid g5" style="margin-bottom:12px">
+      ${kpiCard("Total — "+titC,fmt(tC),"todos os status","cyan-top")}
+      ${kpiCard("Finalizados",fmt(fC.length),pct(tC>0?fC.length/tC:0)+" do total","green-top")}
+      ${kpiCard("Faltou",fmt(faC),pct(tC>0?faC/tC:0)+" do total","red-top")}
+      ${kpiCard("Cancelamentos",fmt(caC),pct(pcC)+" do total",pcC<=.1?"green-top":pcC<=.2?"amber-top":"red-top")}
+      ${kpiCard("Taxa de Comparecimento",pct(cmpC),"",cmpC>=.85?"green-top":cmpC>=.7?"amber-top":"red-top")}
+    </div>`;
+  })()}
 
   <!-- Gráficos linha 1 -->
   <div class="grid g2" style="margin-bottom:10px">
