@@ -127,6 +127,17 @@ footer{color:var(--muted);font-size:11px;text-align:center;padding:8px 16px 20px
   <img src="logo.png" alt="Endoclinic" style="height:44px;display:block">
   <label class="pick">Mês de referência<select id="selMes"></select></label>
   <label class="pick">Comparar com<select id="selComp"><option value="">— sem comparação —</option></select></label>
+  <label class="pick">Procedimento<select id="selProc">
+    <option value="">Todos</option>
+    <option value="Endoscopia">Endoscopia</option>
+    <option value="Colonoscopia">Colonoscopia</option>
+    <option value="Consulta">Consulta</option>
+    <option value="Manometria">Manometria</option>
+    <option value="Teste Respiratório">Teste Respiratório</option>
+    <option value="pH Metria">pH Metria</option>
+    <option value="Elastografia">Elastografia</option>
+    <option value="Outros">Outros</option>
+  </select></label>
   <button class="btn" id="btnAtualizar">↻ Atualizar</button>
 </div>
 <nav id="nav"></nav>
@@ -252,6 +263,7 @@ let DATA_COMP    = [];
 let DATA_SHEETS  = null;
 let anoMesSel   = sel.value;
 let anoMesComp  = "";
+let procFiltro  = "";
 let carregando  = false;
 
 // ─── FETCH ────────────────────────────────────────────────────────────────────
@@ -403,20 +415,24 @@ function renderProducao() {
   const tituloMes = tituloRef();
   const anoAnt = anoBase-1;
 
-  const finais=DATA_API.filter(r=>r.status==="Finalizado");
-  const faltou=DATA_API.filter(r=>r.status==="Faltou").length;
-  const cancel=DATA_API.filter(r=>r.status==="Cancelado").length;
-  const total=DATA_API.length;
+  // Aplica filtro de procedimento (procFiltro global)
+  const BASE = procFiltro ? DATA_API.filter(r=>r.proc===procFiltro) : DATA_API;
+  const BASE_ANT = procFiltro ? DATA_API_ANT.filter(r=>r.proc===procFiltro) : DATA_API_ANT;
+
+  const finais=BASE.filter(r=>r.status==="Finalizado");
+  const faltou=BASE.filter(r=>r.status==="Faltou").length;
+  const cancel=BASE.filter(r=>r.status==="Cancelado").length;
+  const total=BASE.length;
   const comparec=(finais.length+faltou)>0?finais.length/(finais.length+faltou):0;
   const pCancel=total>0?cancel/total:0;
 
   // Finalizados do ano anterior
-  const finaisAnt=DATA_API_ANT.filter(r=>r.status==="Finalizado");
-  const totalAnt=DATA_API_ANT.length;
+  const finaisAnt=BASE_ANT.filter(r=>r.status==="Finalizado");
+  const totalAnt=BASE_ANT.length;
 
   // Tabela Comparativa Geral por profissional
   const profMap={};
-  DATA_API.forEach(r=>{
+  BASE.forEach(r=>{
     const n=r.medico||"—";
     if(!profMap[n]) profMap[n]={total:0,fin:0,can:0,fal:0,conv:0,part:0};
     profMap[n].total++;
@@ -446,7 +462,7 @@ function renderProducao() {
   const varFin  =finaisAnt.length>0?(finais.length-finaisAnt.length)/finaisAnt.length:null;
 
   return `
-  <p class="nota">Referência: <strong>${tituloMes}</strong> — ${fmt(total)} atendimentos carregados
+  <p class="nota">Referência: <strong>${tituloMes}</strong> — ${fmt(total)} atendimentos${procFiltro?` <span class="badge b">Filtro: ${procFiltro}</span>`:""}
     ${totalAnt>0?`<span class="tag-ano">vs ${anoAnt}: ${fmt(totalAnt)}</span>`:""}
   </p>
 
@@ -463,10 +479,11 @@ function renderProducao() {
 
   ${(()=>{
     if(!DATA_COMP.length) return "";
-    const fC=DATA_COMP.filter(r=>r.status==="Finalizado");
-    const faC=DATA_COMP.filter(r=>r.status==="Faltou").length;
-    const caC=DATA_COMP.filter(r=>r.status==="Cancelado").length;
-    const tC=DATA_COMP.length;
+    const BASEC = procFiltro ? DATA_COMP.filter(r=>r.proc===procFiltro) : DATA_COMP;
+    const fC=BASEC.filter(r=>r.status==="Finalizado");
+    const faC=BASEC.filter(r=>r.status==="Faltou").length;
+    const caC=BASEC.filter(r=>r.status==="Cancelado").length;
+    const tC=BASEC.length;
     const cmpC=(fC.length+faC)>0?fC.length/(fC.length+faC):0;
     const pcC=tC>0?caC/tC:0;
     const [acA,acM]=anoMesComp.split("-");
@@ -920,8 +937,10 @@ function drawChartsResumo() {
 }
 
 function drawChartsProducao() {
-  const finais=DATA_API.filter(r=>r.status==="Finalizado");
-  const finaisAnt=DATA_API_ANT.filter(r=>r.status==="Finalizado");
+  const BASE    = procFiltro ? DATA_API.filter(r=>r.proc===procFiltro)     : DATA_API;
+  const BASE_ANT= procFiltro ? DATA_API_ANT.filter(r=>r.proc===procFiltro) : DATA_API_ANT;
+  const finais=BASE.filter(r=>r.status==="Finalizado");
+  const finaisAnt=BASE_ANT.filter(r=>r.status==="Finalizado");
 
   // ── Gráfico 1: Atendimentos por Tipo (por procedimento, para todos)
   const el1=document.getElementById("ch-periodo");
@@ -968,8 +987,8 @@ function drawChartsProducao() {
   const el3=document.getElementById("ch-anoant");
   if(el3){
     const ano=anoMesSel.startsWith("todos-")?parseInt(anoMesSel.split("-")[1]):parseInt(anoMesSel.split("-")[0]);
-    const totalAtual=DATA_API.length;
-    const totalAnt=DATA_API_ANT.length;
+    const totalAtual=BASE.length;
+    const totalAnt=BASE_ANT.length;
     const finAtual=finais.length;
     const finAnt=finaisAnt.length;
     const varT=totalAnt>0?((totalAtual-totalAnt)/totalAnt)*100:null;
@@ -1041,6 +1060,8 @@ function drawChartsProducao() {
 
 // ─── INIT ─────────────────────────────────────────────────────────────────────
 sel.addEventListener("change",()=>load(true));
+selComp.addEventListener("change",()=>load(true));
+document.getElementById("selProc").addEventListener("change",e=>{ procFiltro=e.target.value; renderPage(); });
 document.getElementById("btnAtualizar").addEventListener("click",()=>{ DATA_SHEETS=null; load(true); });
 load();
 </script>
