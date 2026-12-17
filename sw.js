@@ -1,4 +1,4 @@
-const CACHE = "endoclinic-v1";
+const CACHE = "endoclinic-v2";
 const FILES = ["/", "/index.html", "/logo.png", "/icon-192.png", "/icon-512.png", "/manifest.json"];
 
 self.addEventListener("install", e => {

@@ -247,11 +247,16 @@ function mapMedico(nome) {
 // ─── MÊS SELECTOR ────────────────────────────────────────────────────────────
 const sel = document.getElementById("selMes");
 const now = new Date();
-// Opção "Todos" primeiro
-const optTodos = document.createElement("option");
-optTodos.value = `todos-${now.getFullYear()}`;
-optTodos.text  = `Todos (${now.getFullYear()})`;
-sel.appendChild(optTodos);
+// Opções "Todos (ano)" primeiro, um por ano
+function addOpcoesAno(s) {
+  for(let y=now.getFullYear(); y>=2025; y--) {
+    const o = document.createElement("option");
+    o.value = `todos-${y}`;
+    o.text  = `Todos (${y})`;
+    s.appendChild(o);
+  }
+}
+addOpcoesAno(sel);
 // Opções por mês
 for(let y=now.getFullYear(); y>=2025; y--) {
   const maxM = y===now.getFullYear() ? now.getMonth() : 11;
@@ -267,6 +272,7 @@ sel.value = `${defDate.getFullYear()}-${String(defDate.getMonth()+1).padStart(2,
 
 // Popula selComp com os mesmos meses
 const selComp = document.getElementById("selComp");
+addOpcoesAno(selComp);
 for(let y=now.getFullYear(); y>=2025; y--) {
   const maxM = y===now.getFullYear() ? now.getMonth() : 11;
   for(let m=maxM; m>=0; m--) {
@@ -278,11 +284,23 @@ for(let y=now.getFullYear(); y>=2025; y--) {
 }
 selComp.value = "";
 
-function tituloRef() {
-  if(anoMesSel.startsWith("todos-")) return `Ano ${anoMesSel.split("-")[1]} (acumulado)`;
-  const [a,m]=anoMesSel.split("-").map(Number);
+function tituloPeriodo(k) {
+  if(k.startsWith("todos-")) return `Ano ${k.split("-")[1]} (acumulado)`;
+  const [a,m]=k.split("-").map(Number);
   return `${MESES[m-1]} ${a}`;
 }
+function tituloRef() { return tituloPeriodo(anoMesSel); }
+// Metas cadastradas são mensais: no modo "Todos (ano)" multiplica pelos meses do período
+function fatorMeta() {
+  if(!anoMesSel.startsWith("todos-")) return 1;
+  const a=parseInt(anoMesSel.split("-")[1]);
+  return a===now.getFullYear() ? now.getMonth()+1 : 12;
+}
+function metasPer(m) {
+  const f=fatorMeta();
+  return Object.fromEntries(Object.entries(m.metas).map(([p,v])=>[p,v*f]));
+}
+const rotuloMeta = () => fatorMeta()>1 ? `Meta ${fatorMeta()} meses` : "Meta Mês";
 
 // ─── TABS ─────────────────────────────────────────────────────────────────────
 const TABS = [
@@ -399,27 +417,56 @@ function aplicarFiltro(){ normalizaSel(); renderFiltro(); renderPage(); }
 })();
 
 // ─── FETCH ────────────────────────────────────────────────────────────────────
-async function fetchMes(anoMes) {
-  let ini, end;
-  if(anoMes.startsWith("todos-")) {
-    const ano = parseInt(anoMes.split("-")[1]);
-    ini = `${ano}-01-01`;
-    const hoje = new Date();
-    end = ano===hoje.getFullYear()
-      ? `${ano}-${String(hoje.getMonth()+1).padStart(2,"0")}-${String(hoje.getDate()).padStart(2,"0")}`
-      : `${ano}-12-31`;
-  } else {
-    const [ano,mes] = anoMes.split("-").map(Number);
-    const fim = new Date(ano,mes,0);
-    ini = `${ano}-${String(mes).padStart(2,"0")}-01`;
-    end = `${ano}-${String(mes).padStart(2,"0")}-${String(fim.getDate()).padStart(2,"0")}`;
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+// A API recusa períodos longos (ano inteiro): busca mês a mês, 4 de cada vez, e junta
+async function fetchPeriodo(ini, end) {
+  const partes=[];
+  const fim=new Date(end+"T12:00:00");
+  for(let d=new Date(ini+"T12:00:00"); d<=fim; d=new Date(d.getFullYear(),d.getMonth()+1,1,12)) {
+    const ult=new Date(d.getFullYear(),d.getMonth()+1,0,12);
+    partes.push([ymd(d), ymd(ult<fim?ult:fim)]);
   }
-  const r = await fetch(`${API}?start_date=${ini}&end_date=${end}&status=ALL`,
-    {headers:{Authorization:`Bearer ${TOKEN}`}});
-  if(!r.ok) throw new Error(`API ${r.status}`);
-  const j = await r.json();
-  return j.data||[];
+  const out=[];
+  for(let i=0;i<partes.length;i+=4) {
+    const lote=await Promise.all(partes.slice(i,i+4).map(async([a,b])=>{
+      const r=await fetch(`${API}?start_date=${a}&end_date=${b}&status=ALL`,{headers:{Authorization:`Bearer ${TOKEN}`}});
+      if(!r.ok) throw new Error(`API ${r.status}`);
+      const j=await r.json();
+      return j.data||[];
+    }));
+    lote.forEach(x=>out.push(...x));
+  }
+  const vistos=new Set();
+  return out.filter(r=>r.id==null || (!vistos.has(r.id) && vistos.add(r.id)));
 }
+// corte (Date): limita o período ao mesmo dia/mês do corte (comparação justa com o período em andamento)
+async function fetchMes(anoMes, corte=null) {
+  let ano, ini, fim;
+  if(anoMes.startsWith("todos-")) {
+    ano = parseInt(anoMes.split("-")[1]);
+    ini = `${ano}-01-01`;
+    fim = new Date(ano,11,31,12);
+  } else {
+    const [a,mes] = anoMes.split("-").map(Number);
+    ano = a;
+    ini = `${ano}-${String(mes).padStart(2,"0")}-01`;
+    fim = new Date(ano,mes,0,12);
+  }
+  const hoje = new Date();
+  if(ano===hoje.getFullYear() && fim>hoje) fim = hoje;
+  if(corte) {
+    const ultDia = new Date(ano,corte.getMonth()+1,0).getDate();
+    const c = new Date(ano,corte.getMonth(),Math.min(corte.getDate(),ultDia),12);
+    if(c<fim) fim = c;
+  }
+  return fetchPeriodo(ini, ymd(fim));
+}
+// O período escolhido ainda está em andamento? (então o ano anterior é cortado no mesmo dia)
+function periodoEmAndamento(k) {
+  const h=new Date();
+  return k===`todos-${h.getFullYear()}` || k===`${h.getFullYear()}-${String(h.getMonth()+1).padStart(2,"0")}`;
+}
+let CORTE_ANT = null;
 
 function prevYearKey(anoMes) {
   if(anoMes.startsWith("todos-")) return `todos-${parseInt(anoMes.split("-")[1])-1}`;
@@ -464,13 +511,14 @@ async function load(force=false) {
   anoMesSel  = ym;
   anoMesComp = ymc;
   const ymAnt=prevYearKey(ym);
-  document.getElementById("msg").innerHTML='<span class="spin"></span>Carregando dados da API…';
+  CORTE_ANT = periodoEmAndamento(ym) ? new Date() : null;
+  document.getElementById("msg").innerHTML='<span class="spin"></span>Carregando dados da API…'+(ym.startsWith("todos-")?" (ano inteiro, pode levar alguns segundos)":"");
   document.getElementById("msg").style.display="";
   document.getElementById("page").style.display="none";
   try {
     const [apiRows, apiRowsAnt, wb, compRows] = await Promise.all([
       fetchMes(ym),
-      fetchMes(ymAnt).catch(()=>[]),
+      fetchMes(ymAnt, CORTE_ANT).catch(()=>[]),
       DATA_SHEETS?null:fetchSheets(),
       ymc ? fetchMes(ymc).catch(()=>[]) : Promise.resolve([])
     ]);
@@ -578,14 +626,17 @@ function renderProducao() {
   const profList=Object.entries(profMap).sort((a,b)=>b[1].fin-a[1].fin);
 
   // Metas por médico com sub-linhas
+  const MR=META_RESP*fatorMeta(), MP=META_PH*fatorMeta();
   const metaRows=MEDICOS_META.map(m=>{
     const real=finais.filter(r=>r.medico===m.nome);
     const porProc={};
     real.forEach(r=>{ r.procs.forEach(p=>{ porProc[p]=(porProc[p]||0)+1; }); });
-    const metaTotal=Object.values(m.metas).reduce((a,b)=>a+b,0);
-    const realTotal=Object.entries(m.metas).reduce((s,[p])=>s+(porProc[p]||0),0);
-    return {medico:m.nome,metas:m.metas,porProc,metaTotal,realTotal};
+    const metas=metasPer(m);
+    const metaTotal=Object.values(metas).reduce((a,b)=>a+b,0);
+    const realTotal=Object.entries(metas).reduce((s,[p])=>s+(porProc[p]||0),0);
+    return {medico:m.nome,metas,porProc,metaTotal,realTotal};
   }).filter(r=>r.metaTotal>0);
+  const corteTxt = CORTE_ANT ? ` (mesmo período, até ${String(CORTE_ANT.getDate()).padStart(2,"0")}/${String(CORTE_ANT.getMonth()+1).padStart(2,"0")})` : "";
 
   const qtdResp=finais.filter(r=>r.procs.includes("Teste Respiratório")).length;
   const qtdPH  =finais.filter(r=>r.procs.includes("pH Metria")).length;
@@ -596,7 +647,7 @@ function renderProducao() {
 
   return `
   <p class="nota">Referência: <strong>${tituloMes}</strong> — ${fmt(total)} atendimentos${filtroAtivo()?` <span class="badge b">Filtro: ${esc(filtroLabel())}</span>`:""}
-    ${totalAnt>0?`<span class="tag-ano">vs ${anoAnt}: ${fmt(totalAnt)}</span>`:""}
+    ${totalAnt>0?`<span class="tag-ano">vs ${anoAnt}${corteTxt}: ${fmt(totalAnt)}</span>`:""}
   </p>
 
   <!-- KPIs -->
@@ -619,8 +670,7 @@ function renderProducao() {
     const tC=BASEC.length;
     const cmpC=(fC.length+faC)>0?fC.length/(fC.length+faC):0;
     const pcC=tC>0?caC/tC:0;
-    const [acA,acM]=anoMesComp.split("-");
-    const titC=MESES[parseInt(acM)-1]+" "+acA;
+    const titC=tituloPeriodo(anoMesComp);
     return `<p class="nota" style="margin-bottom:4px;color:var(--teal);font-weight:700">Comparativo: ${titC}</p>
     <div class="grid g5" style="margin-bottom:12px">
       ${kpiCard("Total — "+titC,fmt(tC),"todos os status","cyan-top")}
@@ -698,11 +748,11 @@ function renderProducao() {
     </div>
 
     <div class="box">
-      <h3>Médico <span style="font-weight:400;text-transform:none;font-size:11px">Meta Mês / Realizados / % Atingimento</span></h3>
+      <h3>Médico <span style="font-weight:400;text-transform:none;font-size:11px">${rotuloMeta()} / Realizados / % Atingimento</span></h3>
       <div class="scroll"><table>
         <tr>
           <th>Médico / Procedimento</th>
-          <th class="n">Meta Mês</th>
+          <th class="n">${rotuloMeta()}</th>
           <th class="n">Realizados</th>
           <th class="n">% Atingimento</th>
         </tr>
@@ -723,19 +773,19 @@ function renderProducao() {
             </tr>`;
           }).join("")}
         `).join("")}
-        ${META_RESP>0||qtdResp>0?`
+        ${MR>0||qtdResp>0?`
           <tr class="med-row">
             <td>Teste Respiratório</td>
-            <td class="n">${META_RESP}</td>
+            <td class="n">${MR}</td>
             <td class="n">${qtdResp}</td>
-            <td class="n" style="color:${metaColor(qtdResp,META_RESP)}">${pct(META_RESP>0?qtdResp/META_RESP:0)}</td>
+            <td class="n" style="color:${metaColor(qtdResp,MR)}">${pct(MR>0?qtdResp/MR:0)}</td>
           </tr>`:""}
-        ${META_PH>0||qtdPH>0?`
+        ${MP>0||qtdPH>0?`
           <tr class="med-row">
             <td>pH Metria</td>
-            <td class="n">${META_PH}</td>
+            <td class="n">${MP}</td>
             <td class="n">${qtdPH}</td>
-            <td class="n" style="color:${metaColor(qtdPH,META_PH)}">${pct(META_PH>0?qtdPH/META_PH:0)}</td>
+            <td class="n" style="color:${metaColor(qtdPH,MP)}">${pct(MP>0?qtdPH/MP:0)}</td>
           </tr>`:""}
       </table></div>
     </div>
@@ -753,8 +803,9 @@ function renderMetasEquipe() {
   function calcMedico(m) {
     const porProc={};
     finais.filter(r=>r.medico===m.nome).forEach(r=>{ r.procs.forEach(p=>{ porProc[p]=(porProc[p]||0)+1; }); });
-    const metaTotal = Object.values(m.metas).reduce((a,b)=>a+b,0);
-    const realTotal = Object.entries(m.metas).reduce((s,[p])=>s+(porProc[p]||0),0);
+    const metas = metasPer(m);
+    const metaTotal = Object.values(metas).reduce((a,b)=>a+b,0);
+    const realTotal = Object.entries(metas).reduce((s,[p])=>s+(porProc[p]||0),0);
     const pct_num   = metaTotal>0 ? realTotal/metaTotal : 0;
     return {metaTotal, realTotal, porProc, pct_num};
   }
@@ -770,7 +821,8 @@ function renderMetasEquipe() {
   // Resp/pH
   const qtdResp=finais.filter(r=>r.procs.includes("Teste Respiratório")).length;
   const qtdPH  =finais.filter(r=>r.procs.includes("pH Metria")).length;
-  totalMeta+=META_RESP+META_PH; totalReal+=qtdResp+qtdPH;
+  const MR=META_RESP*fatorMeta(), MP=META_PH*fatorMeta();
+  totalMeta+=MR+MP; totalReal+=qtdResp+qtdPH;
   const pGeral=totalMeta>0?totalReal/totalMeta:0;
 
   function barColor(p){ return p>=1?'var(--green)':p>=.7?'var(--amber)':'var(--red)'; }
@@ -785,7 +837,7 @@ function renderMetasEquipe() {
     const {metaTotal,realTotal,porProc,pct_num}=calcMedico(m);
     const pct_str=(pct_num*100).toFixed(1)+"%";
     const barW=Math.min(pct_num*100,100).toFixed(1)+"%";
-    const subRows=Object.entries(m.metas).map(([proc,meta])=>{
+    const subRows=Object.entries(metasPer(m)).map(([proc,meta])=>{
       const real=porProc[proc]||0;
       const pp=meta>0?real/meta:0;
       const barWP=Math.min(pp*100,100).toFixed(1)+"%";
@@ -855,7 +907,7 @@ function renderMetasEquipe() {
   }
 
   return `
-  <p class="nota">Referência: <strong>${tit}</strong> — ${fmt(total)} atendimentos carregados</p>
+  <p class="nota">Referência: <strong>${tit}</strong> — ${fmt(total)} atendimentos carregados${fatorMeta()>1?` · metas mensais × ${fatorMeta()} meses`:""}</p>
 
   <!-- Resumo geral -->
   <div class="grid g4" style="margin-bottom:14px">
@@ -900,8 +952,8 @@ function renderMetasEquipe() {
   <!-- Grid de cards por médico -->
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-bottom:12px">
     ${cards}
-    ${META_RESP>0?cardEspecial("Teste Respiratório",META_RESP,qtdResp):""}
-    ${META_PH>0?cardEspecial("pH Metria",META_PH,qtdPH):""}
+    ${MR>0?cardEspecial("Teste Respiratório",MR,qtdResp):""}
+    ${MP>0?cardEspecial("pH Metria",MP,qtdPH):""}
   </div>
   `;
 }
@@ -968,8 +1020,10 @@ function renderResumo() {
 // ─── CALL CENTER ─────────────────────────────────────────────────────────────
 function renderCallCenter() {
   if(!DATA_SHEETS) return `<div id="msg">⚠️ Dados do Google Sheets não carregados.</div>`;
-  const [ano,mes]=anoMesSel.split("-").map(Number);
-  const nomeMes=MESES[mes-1];
+  const anual=anoMesSel.startsWith("todos-");
+  const ano=anual?parseInt(anoMesSel.split("-")[1]):parseInt(anoMesSel.split("-")[0]);
+  const mes=anual?null:parseInt(anoMesSel.split("-")[1]);
+  const nomeMes=anual?"Ano":MESES[mes-1];
   const COLABS=[
     {nome:"Yuri",       aba:"Yuri Meta"},
     {nome:"Débora",     aba:"Débora Meta"},
@@ -986,16 +1040,19 @@ function renderCallCenter() {
   }
   function parseDados(rows) {
     if(!rows||rows.length<2) return null;
-    const metasMap={};
-    for(let i=1;i<=6&&i<rows.length;i++){
-      const r=rows[i];
-      if(r&&r[0]&&r[1]!==null&&!isNaN(Number(r[1])))
-        metasMap[r[0]]={meta:Number(r[1])||0,colab:Number(r[2])||0};
-    }
     let dataStart=-1;
     for(let i=0;i<rows.length;i++){
       const r=rows[i];
       if(r&&(r[0]==="Data"||String(r[0]).includes("Data"))){dataStart=i+1;break;}
+    }
+    // Metas: todas as linhas acima do cabeçalho "Data" com nome + número
+    // (cada aba começa numa linha diferente; na da Dávila há 2 linhas a mais no topo)
+    const metasMap={};
+    const fimMetas=dataStart>0?dataStart-1:Math.min(rows.length,12);
+    for(let i=0;i<fimMetas;i++){
+      const r=rows[i];
+      if(r&&r[0]&&typeof r[0]==="string"&&r[1]!==null&&r[1]!==""&&!isNaN(Number(r[1])))
+        metasMap[r[0].trim()]={meta:Number(r[1])||0,colab:Number(r[2])||0};
     }
     let mktzapSum=0,agendSum=0,dias=0;
     if(dataStart>0){
@@ -1006,7 +1063,7 @@ function renderCallCenter() {
         if(parts.length<3) continue;
         const dMes=parseInt(parts[1]);
         const dAno=parseInt(parts[2])+(parseInt(parts[2])<100?2000:0);
-        if(dMes===mes&&dAno===ano){
+        if((anual||dMes===mes)&&dAno===ano){
           const mk=parseFloat(r[2])||0, ag=parseFloat(r[3])||0;
           if(mk>0||ag>0){mktzapSum+=mk;agendSum+=ag;dias++;}
         }
@@ -1023,7 +1080,7 @@ function renderCallCenter() {
     const metaRows=Object.entries(d.metas).map(([proc,{meta,colab}])=>`
       <tr><td>${proc}</td><td class="n">${fmt(meta)}</td><td class="n">${fmt(colab)}</td><td class="n">—</td></tr>`).join("");
     return `<div class="colab-card">
-      <div class="colab-head">${c.nome}<span style="font-size:13px;opacity:.85">${nomeMes}</span></div>
+      <div class="colab-head">${c.nome}<span style="font-size:13px;opacity:.85">${anual?ano:nomeMes}</span></div>
       <div class="colab-body">
         <div class="colab-kpi-row">
           <div class="ck"><div class="cv">${fmt(d.mktzap)}</div><div class="cl">MKTZAP</div></div>
@@ -1034,11 +1091,12 @@ function renderCallCenter() {
           <tr><th>Procedimento</th><th class="n">Meta Total</th><th class="n">Meta Colab.</th><th class="n">Realiz.</th></tr>
           ${metaRows}
         </table></div>
-        ${d.dias>0?`<p class="nota" style="margin-top:8px">${d.dias} dias úteis com registro.</p>`:"<p class='nota' style='margin-top:8px'>Sem lançamentos para este mês.</p>"}
+        ${!Object.keys(d.metas).length?"<p class='nota' style='margin-top:8px'>Aba sem tabela de metas na planilha.</p>":""}
+        ${d.dias>0?`<p class="nota" style="margin-top:8px">${d.dias} dias úteis com registro.</p>`:`<p class='nota' style='margin-top:8px'>Sem lançamentos ${anual?"neste ano":"para este mês"}.</p>`}
       </div>
     </div>`;
   }).join("");
-  return `<p class="nota">Google Sheets — ${nomeMes} ${ano}</p><div class="colab-grid">${cards}</div>`;
+  return `<p class="nota">Google Sheets — ${anual?"Ano "+ano+" (acumulado) · metas da planilha são mensais":nomeMes+" "+ano}</p><div class="colab-grid">${cards}</div>`;
 }
 
 // ─── GRÁFICOS ─────────────────────────────────────────────────────────────────
