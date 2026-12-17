@@ -99,6 +99,27 @@ footer{color:var(--muted);font-size:11px;text-align:center;padding:8px 16px 20px
 .ck .cv{font-size:20px;font-weight:700;color:var(--navy)}
 .ck .cl{font-size:11px;color:var(--muted);margin-top:2px}
 
+/* ── FILTRO PROCEDIMENTOS (multi-seleção) ───────────────────── */
+.ms{position:relative}
+.ms-btn{padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;min-width:170px;max-width:260px;text-align:left;cursor:pointer;color:var(--txt);font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ms-panel{position:absolute;top:100%;left:0;margin-top:4px;width:min(460px,92vw);max-height:65vh;display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.15);z-index:50;color:var(--txt);font-weight:400;font-size:13px}
+.ms-panel[hidden]{display:none}
+.ms-top{display:flex;gap:6px;padding:8px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ms-top input{flex:1;min-width:140px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit}
+.ms-top .btn{padding:5px 10px;font-size:12px}
+.ms-lista{overflow:auto;padding:4px 0}
+.ms-g{border-bottom:1px solid #EEF2F7}
+.ms-g>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:7px 10px;cursor:pointer;background:#F4F6FA;font-weight:700;color:var(--navy)}
+.ms-g>summary::-webkit-details-marker{display:none}
+.ms-g>summary .seta{transition:transform .15s;font-size:10px;width:10px}
+.ms-g[open]>summary .seta{transform:rotate(90deg)}
+.ms-g>summary .gq{margin-left:auto;font-weight:400;color:var(--muted);font-size:11px}
+.ms-g>summary .so{border:1px solid var(--line);background:#fff;border-radius:4px;font-size:11px;padding:1px 6px;cursor:pointer;color:var(--navy)}
+.ms-it{display:flex;align-items:flex-start;gap:8px;padding:4px 10px 4px 30px;cursor:pointer}
+.ms-it:hover{background:#F8FAFC}
+.ms-it .c{margin-left:auto;color:var(--muted);font-size:11px;padding-left:8px}
+.ms input[type=checkbox]{margin-top:2px;flex:none}
+
 /* ── RESPONSIVE ──────────────────────────────────────────────── */
 @media(max-width:1100px){.g5{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(2,1fr)}.g12,.g21,.g2{grid-template-columns:1fr}}
 @media(max-width:640px){.g5,.g4,.g3,.g2,.g12,.g21{grid-template-columns:1fr}.bi-titlebar{font-size:15px}.kpi .v{font-size:26px}}
@@ -127,17 +148,17 @@ footer{color:var(--muted);font-size:11px;text-align:center;padding:8px 16px 20px
   <img src="logo.png" alt="Endoclinic" style="height:44px;display:block">
   <label class="pick">Mês de referência<select id="selMes"></select></label>
   <label class="pick">Comparar com<select id="selComp"><option value="">— sem comparação —</option></select></label>
-  <label class="pick">Procedimento<select id="selProc">
-    <option value="">Todos</option>
-    <option value="Endoscopia">Endoscopia</option>
-    <option value="Colonoscopia">Colonoscopia</option>
-    <option value="Consulta">Consulta</option>
-    <option value="Manometria">Manometria</option>
-    <option value="Teste Respiratório">Teste Respiratório</option>
-    <option value="pH Metria">pH Metria</option>
-    <option value="Elastografia">Elastografia</option>
-    <option value="Outros">Outros</option>
-  </select></label>
+  <div class="pick ms" id="procPick">Procedimento
+    <button type="button" class="ms-btn" id="procBtn"><span id="procLbl">Todos</span> ▾</button>
+    <div class="ms-panel" id="procPanel" hidden>
+      <div class="ms-top">
+        <input id="procBusca" type="search" placeholder="Buscar procedimento…">
+        <button type="button" class="btn" data-act="all">Marcar todos</button>
+        <button type="button" class="btn" data-act="none">Limpar</button>
+      </div>
+      <div id="procLista" class="ms-lista"><p class="nota" style="padding:10px">Carregando…</p></div>
+    </div>
+  </div>
   <button class="btn" id="btnAtualizar">↻ Atualizar</button>
 </div>
 <nav id="nav"></nav>
@@ -181,20 +202,45 @@ const COLORS = {
 };
 
 // ─── CLASSIFICAÇÃO ───────────────────────────────────────────────────────────
-function classProc(tipo) {
-  const t = (tipo||"").toUpperCase();
-  if(t.includes("ENDOSCOP"))   return "Endoscopia";
-  if(t.includes("COLONOSCOP")) return "Colonoscopia";
-  if(t.includes("CONSULTA"))   return "Consulta";
-  if(t.includes("MANOMETRI"))  return "Manometria";
-  if(t.includes("RESPIRAT"))   return "Teste Respiratório";
-  if(t.includes("PHMETRIA")||t.includes("PH METRIA")||t.includes("PH-METRIA")) return "pH Metria";
-  if(t.includes("ELASTOGRAFIA")) return "Elastografia";
-  return "Outros";
+// Remove acentos, caixa alta e o "-" que o Amigo usa no início de alguns nomes
+const norm = s => (s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toUpperCase().replace(/^[\s\-]+/,"").trim();
+
+// Grupos do FILTRO: um tipo de agenda pode estar em mais de um grupo
+// (ex.: pacote colono + EDA aparece em Colonoscopia e em Endoscopia).
+const GRUPOS_FILTRO = [
+  {g:"Colonoscopia",       re:/COLONO|\bCOLON\b|RETOSSIGMOID|MANITOL|ENEMA|CLIPE PARA POLIPECTOMIA/},
+  {g:"Endoscopia",         re:/ENDOSCOP|\bEDA\b|DUODENOSCOP|VARIZES|DILATACAO ESOFAG|CLIPE PARA POLIPECTOMIA/},
+  {g:"Consulta",           re:/CONSULTA|RETORNO|TELEMEDICINA|FEEDBACK/},
+  {g:"Manometria",         re:/MANOMETRI/},
+  {g:"Teste Respiratório", re:/RESPIRAT/},
+  {g:"pH Metria",          re:/PH ?-?METRIA/},
+  {g:"Elastografia",       re:/ELASTOGRAF/},
+  {g:"Proctologia",        re:/ANUSCOP|HEMORROID|PERIANAL/},
+];
+function gruposDoTipo(tipo) {
+  const t = norm(tipo);
+  const gs = GRUPOS_FILTRO.filter(x=>x.re.test(t)).map(x=>x.g);
+  return gs.length ? gs : ["Outros"];
+}
+
+// Classificação usada nas METAS e nos gráficos por procedimento (contagem de exames).
+// Pacote colono + EDA conta nas duas metas.
+function classProcs(tipo) {
+  const t = norm(tipo);
+  if(t.includes("PACOTE") && t.includes("COLONO") && (t.includes("ENDOSCOP")||/\bEDA\b/.test(t)))
+    return ["Endoscopia","Colonoscopia"];
+  if(t.includes("ENDOSCOP"))   return ["Endoscopia"];
+  if(t.includes("COLONOSCOP")) return ["Colonoscopia"];
+  if(t.includes("CONSULTA"))   return ["Consulta"];
+  if(t.includes("MANOMETRI"))  return ["Manometria"];
+  if(t.includes("RESPIRAT"))   return ["Teste Respiratório"];
+  if(/PH ?-?METRIA/.test(t))   return ["pH Metria"];
+  if(t.includes("ELASTOGRAFIA")) return ["Elastografia"];
+  return ["Outros"];
 }
 function mapMedico(nome) {
-  const n = (nome||"").toUpperCase();
-  for(const m of MEDICOS_META) if(n.includes(m.match)) return m.nome;
+  const n = norm(nome);
+  for(const m of MEDICOS_META) if(n.includes(norm(m.match))) return m.nome;
   return nome;
 }
 
@@ -263,8 +309,94 @@ let DATA_COMP    = [];
 let DATA_SHEETS  = null;
 let anoMesSel   = sel.value;
 let anoMesComp  = "";
-let procFiltro  = "";
 let carregando  = false;
+
+// ─── FILTRO DE PROCEDIMENTOS (multi-seleção agrupada) ───────────────────────
+let TIPOS        = [];          // [{tipo, grupos, n}]
+let tiposSel     = null;        // null = todos; Set de tipos marcados
+let gruposCheios = new Set();   // grupos 100% marcados (novos tipos do grupo entram marcados)
+const tiposVistos = new Set();
+const passa = r => !tiposSel || tiposSel.has(r.tipo);
+const filtroAtivo = () => tiposSel !== null;
+const esc = s => String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ORDEM_GRUPOS = [...GRUPOS_FILTRO.map(x=>x.g),"Outros"];
+
+function rebuildTipos() {
+  const cont = {};
+  DATA_API.forEach(r=>{ cont[r.tipo]=(cont[r.tipo]||0)+1; });
+  const todos = new Set([...DATA_API,...DATA_API_ANT,...DATA_COMP].map(r=>r.tipo));
+  TIPOS = [...todos].map(t=>({tipo:t, grupos:gruposDoTipo(t), n:cont[t]||0}))
+                    .sort((a,b)=>b.n-a.n || a.tipo.localeCompare(b.tipo));
+  if(tiposSel) TIPOS.forEach(x=>{
+    if(!tiposVistos.has(x.tipo) && x.grupos.some(g=>gruposCheios.has(g))) tiposSel.add(x.tipo);
+  });
+  TIPOS.forEach(x=>tiposVistos.add(x.tipo));
+  normalizaSel();
+  renderFiltro();
+}
+function membros(g){ return TIPOS.filter(x=>x.grupos.includes(g)).map(x=>x.tipo); }
+function normalizaSel() {
+  if(!tiposSel) { gruposCheios = new Set(ORDEM_GRUPOS); return; }
+  gruposCheios = new Set(ORDEM_GRUPOS.filter(g=>{ const m=membros(g); return m.length && m.every(t=>tiposSel.has(t)); }));
+  if(TIPOS.length && TIPOS.every(x=>tiposSel.has(x.tipo))) tiposSel = null;
+}
+function filtroLabel() {
+  if(!tiposSel) return "Todos";
+  const sel = TIPOS.filter(x=>tiposSel.has(x.tipo)).map(x=>x.tipo); // só tipos presentes no período
+  if(!sel.length) return "Nenhum";
+  const cheios = ORDEM_GRUPOS.filter(g=>gruposCheios.has(g));
+  const uniao = new Set(cheios.flatMap(membros));
+  if(cheios.length && uniao.size===sel.length && sel.every(t=>uniao.has(t))) return cheios.join(" + ");
+  return `${sel.length} selecionado${sel.length>1?"s":""}`;
+}
+function renderFiltro() {
+  const busca = norm(document.getElementById("procBusca").value);
+  const lista = document.getElementById("procLista");
+  const abertos = new Set([...lista.querySelectorAll("details[open]")].map(d=>d.dataset.g));
+  lista.innerHTML = ORDEM_GRUPOS.map(g=>{
+    let itens = TIPOS.filter(x=>x.grupos.includes(g));
+    if(!itens.length) return "";
+    const nSel = itens.filter(x=>!tiposSel||tiposSel.has(x.tipo)).length;
+    const nAt = itens.reduce((s,x)=>s+x.n,0);
+    if(busca) itens = itens.filter(x=>norm(x.tipo).includes(busca));
+    if(busca && !itens.length) return "";
+    const open = busca || abertos.has(g) ? " open" : "";
+    return `<details class="ms-g" data-g="${esc(g)}"${open}>
+      <summary><span class="seta">▶</span>
+        <input type="checkbox" data-g="${esc(g)}" ${nSel===membros(g).length?"checked":""} data-ind="${nSel>0&&nSel<membros(g).length?1:0}">
+        <span>${esc(g)}</span>
+        <button type="button" class="so" data-so="${esc(g)}" title="Selecionar somente este grupo">somente</button>
+        <span class="gq">${nSel}/${membros(g).length} · ${fmt(nAt)} atend.</span>
+      </summary>
+      ${itens.map(x=>`<label class="ms-it"><input type="checkbox" data-t="${esc(x.tipo)}" ${!tiposSel||tiposSel.has(x.tipo)?"checked":""}><span>${esc(x.tipo||"(sem tipo)")}</span><span class="c">${fmt(x.n)}</span></label>`).join("")}
+    </details>`;
+  }).join("") || `<p class="nota" style="padding:10px">Nenhum procedimento encontrado.</p>`;
+  lista.querySelectorAll("input[data-ind='1']").forEach(i=>{ i.indeterminate=true; i.checked=false; });
+  document.getElementById("procLbl").textContent = filtroLabel();
+}
+function aplicarFiltro(){ normalizaSel(); renderFiltro(); renderPage(); }
+
+(function initFiltro(){
+  const btn=document.getElementById("procBtn"), pnl=document.getElementById("procPanel"), lista=document.getElementById("procLista");
+  btn.addEventListener("click",()=>{ pnl.hidden=!pnl.hidden; if(!pnl.hidden) document.getElementById("procBusca").focus(); });
+  document.addEventListener("click",e=>{ if(!document.getElementById("procPick").contains(e.target)) pnl.hidden=true; });
+  document.addEventListener("keydown",e=>{ if(e.key==="Escape") pnl.hidden=true; });
+  document.getElementById("procBusca").addEventListener("input",renderFiltro);
+  pnl.querySelector("[data-act=all]").addEventListener("click",()=>{ tiposSel=null; aplicarFiltro(); });
+  pnl.querySelector("[data-act=none]").addEventListener("click",()=>{ tiposSel=new Set(); aplicarFiltro(); });
+  lista.addEventListener("click",e=>{
+    const so=e.target.closest("[data-so]");
+    if(so){ e.preventDefault(); tiposSel=new Set(membros(so.dataset.so)); aplicarFiltro(); return; }
+    if(e.target.matches("summary input[type=checkbox]")) e.stopPropagation(); // não abre/fecha o grupo
+  });
+  lista.addEventListener("change",e=>{
+    const i=e.target; if(i.type!=="checkbox") return;
+    if(!tiposSel) tiposSel=new Set(TIPOS.map(x=>x.tipo));
+    const alvo = i.dataset.g ? membros(i.dataset.g) : [i.dataset.t];
+    alvo.forEach(t=> i.checked ? tiposSel.add(t) : tiposSel.delete(t));
+    aplicarFiltro();
+  });
+})();
 
 // ─── FETCH ────────────────────────────────────────────────────────────────────
 async function fetchMes(anoMes) {
@@ -302,7 +434,7 @@ async function fetchSheets() {
 }
 function filtrar(rows) {
   return rows.filter(r=>{
-    const n=((r.user&&r.user.name)||"").toUpperCase();
+    const n=norm(r.user&&r.user.name);
     if(n.includes("WALTER PEREIRA DE CARVALHO")) return false;
     if(n.includes("LIZ MARJORIE")) {
       const tipo=((r.agenda_event&&r.agenda_event.name)||"").toUpperCase();
@@ -316,7 +448,7 @@ function normalizar(r) {
     confirmed:"Confirmado",arrived:"Chegou",in_attendance:"Em Atendimento"}[r.status]||r.status;
   const tipo=(r.agenda_event&&r.agenda_event.name)||"";
   const medico=(r.user&&r.user.name)||"";
-  return {status, tipo, medico:mapMedico(medico), proc:classProc(tipo),
+  return {status, tipo, medico:mapMedico(medico), procs:classProcs(tipo),
     local:(r.place&&r.place.name)||"",
     pagamento:r.payment_method===null?"Convênio":"Particular",
     data:r.start_date};
@@ -346,6 +478,7 @@ async function load(force=false) {
     DATA_API_ANT = filtrar(apiRowsAnt).map(normalizar);
     DATA_COMP    = ymc ? filtrar(compRows).map(normalizar) : [];
     if(wb) DATA_SHEETS = wb;
+    rebuildTipos();
     document.getElementById("msg").style.display="none";
     document.getElementById("page").style.display="";
     document.getElementById("foot").textContent=
@@ -415,9 +548,9 @@ function renderProducao() {
   const tituloMes = tituloRef();
   const anoAnt = anoBase-1;
 
-  // Aplica filtro de procedimento (procFiltro global)
-  const BASE = procFiltro ? DATA_API.filter(r=>r.proc===procFiltro) : DATA_API;
-  const BASE_ANT = procFiltro ? DATA_API_ANT.filter(r=>r.proc===procFiltro) : DATA_API_ANT;
+  // Aplica filtro de procedimentos (tipos marcados no filtro)
+  const BASE = DATA_API.filter(passa);
+  const BASE_ANT = DATA_API_ANT.filter(passa);
 
   const finais=BASE.filter(r=>r.status==="Finalizado");
   const faltou=BASE.filter(r=>r.status==="Faltou").length;
@@ -448,21 +581,21 @@ function renderProducao() {
   const metaRows=MEDICOS_META.map(m=>{
     const real=finais.filter(r=>r.medico===m.nome);
     const porProc={};
-    real.forEach(r=>{ porProc[r.proc]=(porProc[r.proc]||0)+1; });
+    real.forEach(r=>{ r.procs.forEach(p=>{ porProc[p]=(porProc[p]||0)+1; }); });
     const metaTotal=Object.values(m.metas).reduce((a,b)=>a+b,0);
     const realTotal=Object.entries(m.metas).reduce((s,[p])=>s+(porProc[p]||0),0);
     return {medico:m.nome,metas:m.metas,porProc,metaTotal,realTotal};
   }).filter(r=>r.metaTotal>0);
 
-  const qtdResp=finais.filter(r=>r.proc==="Teste Respiratório").length;
-  const qtdPH  =finais.filter(r=>r.proc==="pH Metria").length;
+  const qtdResp=finais.filter(r=>r.procs.includes("Teste Respiratório")).length;
+  const qtdPH  =finais.filter(r=>r.procs.includes("pH Metria")).length;
 
   // Variação vs ano anterior (total)
   const varTotal=totalAnt>0?(total-totalAnt)/totalAnt:null;
   const varFin  =finaisAnt.length>0?(finais.length-finaisAnt.length)/finaisAnt.length:null;
 
   return `
-  <p class="nota">Referência: <strong>${tituloMes}</strong> — ${fmt(total)} atendimentos${procFiltro?` <span class="badge b">Filtro: ${procFiltro}</span>`:""}
+  <p class="nota">Referência: <strong>${tituloMes}</strong> — ${fmt(total)} atendimentos${filtroAtivo()?` <span class="badge b">Filtro: ${esc(filtroLabel())}</span>`:""}
     ${totalAnt>0?`<span class="tag-ano">vs ${anoAnt}: ${fmt(totalAnt)}</span>`:""}
   </p>
 
@@ -479,7 +612,7 @@ function renderProducao() {
 
   ${(()=>{
     if(!DATA_COMP.length) return "";
-    const BASEC = procFiltro ? DATA_COMP.filter(r=>r.proc===procFiltro) : DATA_COMP;
+    const BASEC = DATA_COMP.filter(passa);
     const fC=BASEC.filter(r=>r.status==="Finalizado");
     const faC=BASEC.filter(r=>r.status==="Faltou").length;
     const caC=BASEC.filter(r=>r.status==="Cancelado").length;
@@ -619,7 +752,7 @@ function renderMetasEquipe() {
   // Calcular realizado por médico/procedimento
   function calcMedico(m) {
     const porProc={};
-    finais.filter(r=>r.medico===m.nome).forEach(r=>{ porProc[r.proc]=(porProc[r.proc]||0)+1; });
+    finais.filter(r=>r.medico===m.nome).forEach(r=>{ r.procs.forEach(p=>{ porProc[p]=(porProc[p]||0)+1; }); });
     const metaTotal = Object.values(m.metas).reduce((a,b)=>a+b,0);
     const realTotal = Object.entries(m.metas).reduce((s,[p])=>s+(porProc[p]||0),0);
     const pct_num   = metaTotal>0 ? realTotal/metaTotal : 0;
@@ -635,8 +768,8 @@ function renderMetasEquipe() {
     if(c.pct_num>=1) bateram++;
   });
   // Resp/pH
-  const qtdResp=finais.filter(r=>r.proc==="Teste Respiratório").length;
-  const qtdPH  =finais.filter(r=>r.proc==="pH Metria").length;
+  const qtdResp=finais.filter(r=>r.procs.includes("Teste Respiratório")).length;
+  const qtdPH  =finais.filter(r=>r.procs.includes("pH Metria")).length;
   totalMeta+=META_RESP+META_PH; totalReal+=qtdResp+qtdPH;
   const pGeral=totalMeta>0?totalReal/totalMeta:0;
 
@@ -785,18 +918,18 @@ function renderResumo() {
   const comparec=(final_+faltou)>0?final_/(final_+faltou):0;
   const finais  =DATA_API.filter(r=>r.status==="Finalizado");
   const porProc={};
-  finais.forEach(r=>{ porProc[r.proc]=(porProc[r.proc]||0)+1; });
+  finais.forEach(r=>{ r.procs.forEach(p=>{ porProc[p]=(porProc[p]||0)+1; }); });
   const procsSorted=Object.entries(porProc).sort((a,b)=>b[1]-a[1]);
   let metaTotal=0,realTotal=0;
   MEDICOS_META.forEach(m=>{
     Object.entries(m.metas).forEach(([proc,meta])=>{
       metaTotal+=meta;
-      realTotal+=DATA_API.filter(r=>r.status==="Finalizado"&&r.medico===m.nome&&r.proc===proc).length;
+      realTotal+=DATA_API.filter(r=>r.status==="Finalizado"&&r.medico===m.nome&&r.procs.includes(proc)).length;
     });
   });
   metaTotal+=META_RESP+META_PH;
-  realTotal+=DATA_API.filter(r=>r.status==="Finalizado"&&r.proc==="Teste Respiratório").length;
-  realTotal+=DATA_API.filter(r=>r.status==="Finalizado"&&r.proc==="pH Metria").length;
+  realTotal+=DATA_API.filter(r=>r.status==="Finalizado"&&r.procs.includes("Teste Respiratório")).length;
+  realTotal+=DATA_API.filter(r=>r.status==="Finalizado"&&r.procs.includes("pH Metria")).length;
   const pMeta=metaTotal>0?realTotal/metaTotal:0;
 
   return `
@@ -928,7 +1061,7 @@ function drawChartsResumo() {
   if(el2){
     const finais=DATA_API.filter(r=>r.status==="Finalizado");
     const grp={};
-    finais.forEach(r=>{ grp[r.proc]=(grp[r.proc]||0)+1; });
+    finais.forEach(r=>r.procs.forEach(p=>{ grp[p]=(grp[p]||0)+1; }));
     const sorted=Object.entries(grp).sort((a,b)=>b[1]-a[1]);
     makeChart(el2,{type:"pie",data:{labels:sorted.map(x=>x[0]),datasets:[{data:sorted.map(x=>x[1]),
       backgroundColor:COLORS.series,borderWidth:2}]},
@@ -937,8 +1070,8 @@ function drawChartsResumo() {
 }
 
 function drawChartsProducao() {
-  const BASE    = procFiltro ? DATA_API.filter(r=>r.proc===procFiltro)     : DATA_API;
-  const BASE_ANT= procFiltro ? DATA_API_ANT.filter(r=>r.proc===procFiltro) : DATA_API_ANT;
+  const BASE    = DATA_API.filter(passa);
+  const BASE_ANT= DATA_API_ANT.filter(passa);
   const finais=BASE.filter(r=>r.status==="Finalizado");
   const finaisAnt=BASE_ANT.filter(r=>r.status==="Finalizado");
 
@@ -947,14 +1080,11 @@ function drawChartsProducao() {
   if(el1){
     const tiposOrder=["Endoscopia","Colonoscopia","Consulta","Manometria","Teste Respiratório","pH Metria","Elastografia","Outros"];
     const byTipo={};
-    finais.forEach(r=>{
-      if(!byTipo[r.proc]) byTipo[r.proc]=0;
-      byTipo[r.proc]++;
-    });
+    finais.forEach(r=>r.procs.forEach(p=>{ byTipo[p]=(byTipo[p]||0)+1; }));
     const labels=tiposOrder.filter(t=>byTipo[t]>0);
     const vals=labels.map(t=>byTipo[t]||0);
     const byTipoAnt={};
-    finaisAnt.forEach(r=>{ byTipoAnt[r.proc]=(byTipoAnt[r.proc]||0)+1; });
+    finaisAnt.forEach(r=>r.procs.forEach(p=>{ byTipoAnt[p]=(byTipoAnt[p]||0)+1; }));
     const valsAnt=labels.map(t=>byTipoAnt[t]||0);
 
     makeChart(el1,{type:"bar",data:{labels,datasets:[
@@ -1061,7 +1191,6 @@ function drawChartsProducao() {
 // ─── INIT ─────────────────────────────────────────────────────────────────────
 sel.addEventListener("change",()=>load(true));
 selComp.addEventListener("change",()=>load(true));
-document.getElementById("selProc").addEventListener("change",e=>{ procFiltro=e.target.value; renderPage(); });
 document.getElementById("btnAtualizar").addEventListener("click",()=>{ DATA_SHEETS=null; load(true); });
 load();
 </script>
